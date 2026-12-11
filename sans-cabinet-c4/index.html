@@ -33,9 +33,13 @@ function start(){
  const parts=JSON.parse(document.querySelector("#geometry").textContent);
  const vertex=`attribute vec3 pos; attribute vec3 rgb;
  uniform vec3 rightAxis, upAxis, depthAxis; uniform vec2 scale, offset;
+ uniform float inverseCameraDistance;
  varying lowp vec3 color;
  void main(){vec3 p=pos-vec3(470.,349.,405.); color=rgb;
- gl_Position=vec4(vec2(dot(p,rightAxis),dot(p,upAxis))*scale+offset,-dot(p,depthAxis)/1800.,1.);}`;
+ float depth=dot(p,depthAxis);
+ float clipW=1.-depth*inverseCameraDistance;
+ vec2 projected=vec2(dot(p,rightAxis),dot(p,upAxis))*scale;
+ gl_Position=vec4(projected+offset*clipW,-depth/1800.,clipW);}`;
  const fragment="precision mediump float; varying lowp vec3 color; void main(){gl_FragColor=vec4(color,1.);}";
  const program=gl.createProgram();
  for(const [type,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]){
@@ -46,7 +50,7 @@ function start(){
  gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
  gl.useProgram(program);
  const position=gl.getAttribLocation(program,"pos"),color=gl.getAttribLocation(program,"rgb");
- const uniform=Object.fromEntries(["rightAxis","upAxis","depthAxis","scale","offset"].map(k=>[k,gl.getUniformLocation(program,k)]));
+ const uniform=Object.fromEntries(["rightAxis","upAxis","depthAxis","scale","offset","inverseCameraDistance"].map(k=>[k,gl.getUniformLocation(program,k)]));
  const sub=(a,b)=>a.map((v,i)=>v-b[i]);
  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
  function buffer(data){
@@ -65,6 +69,9 @@ function start(){
   return {door:part.name.startsWith("10_"),fill:buffer(fill),line:buffer(line)};
  });
  const presets={iso:[.55,.35],front:[0,0],side:[Math.PI/2,0],top:[0,Math.PI/2]};
+ const drawingNormals={front:[0,-1,0],side:[1,0,0],top:[0,0,1]};
+ const orbitDistanceMm=3800;
+ let drawingNormal;
  let [yaw,pitch]=presets.iso, zoom=1, panX=0,panY=0, doors=true;
  function drawBuffer(buf,mode){
   gl.bindBuffer(gl.ARRAY_BUFFER,buf.id);
@@ -79,6 +86,14 @@ function start(){
   gl.viewport(0,0,width,height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   const s=Math.sin(yaw),c=Math.cos(yaw),sp=Math.sin(pitch),cp=Math.cos(pitch);
   gl.uniform3f(uniform.rightAxis,c,s,0);gl.uniform3f(uniform.upAxis,-s*sp,c*sp,cp);gl.uniform3f(uniform.depthAxis,s*cp,-c*cp,sp);
+  // Ease out of a true-scale drawing view over the first 12 degrees of orbit.
+  let perspective=1;
+  if(drawingNormal){
+   const facing=s*cp*drawingNormal[0]-c*cp*drawingNormal[1]+sp*drawingNormal[2];
+   const t=Math.min(1,Math.acos(Math.max(-1,Math.min(1,facing)))/(Math.PI/15));
+   perspective=t*t*(3-2*t);
+  }
+  gl.uniform1f(uniform.inverseCameraDistance,perspective/orbitDistanceMm);
   const px=Math.min(w/1500,h/1440)*zoom;
   gl.uniform2f(uniform.scale,2*px/w,2*px/h);gl.uniform2f(uniform.offset,2*panX/w,-2*panY/h);
   const visible=meshes.filter(m=>doors||!m.door);
@@ -95,7 +110,11 @@ function start(){
   panX=x+(panX-x)*ratio;panY=y+(panY-y)*ratio;zoom=next;
  }
  document.querySelector("#models").onclick=e=>{if(e.target.tagName==="BUTTON"){doors=e.target.value==="full";selected("models",e.target.value);render();}};
- document.querySelector("#views").onclick=e=>{if(e.target.tagName==="BUTTON"){[yaw,pitch]=presets[e.target.value];selected("views",e.target.value);fit();}};
+ document.querySelector("#views").onclick=e=>{
+  if(e.target.tagName!=="BUTTON")return;
+  const view=e.target.value;
+  [yaw,pitch]=presets[view];drawingNormal=drawingNormals[view];selected("views",view);fit();
+ };
  document.querySelector("#reset").onclick=fit;
  document.querySelector("#in").onclick=()=>{changeZoom(1.25);render();};
  document.querySelector("#out").onclick=()=>{changeZoom(.8);render();};
